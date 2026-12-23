@@ -8,6 +8,7 @@ version = 0.1
 requirements = python3,kivy==2.3.0,pygame,numpy
 orientation = portrait
 fullscreen = 1
+android.skip_update = True
 
 [buildozer]
 log_level = 2

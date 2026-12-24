@@ -14,7 +14,7 @@ android.ndk_api = 24
 android.ndk = 25b
 android.skip_update = True
 android.archs = arm64-v8a
-p4a.branch = develop
+p4a.branch = master
 p4a.hostpython3_version = 3.11.9
 
 [buildozer]

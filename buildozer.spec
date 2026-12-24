@@ -9,7 +9,8 @@ requirements = python3,kivy==2.3.0,numpy
 orientation = portrait
 fullscreen = 1
 android.api = 33
-android.minapi = 21
+android.minapi = 24
+android.ndk_api = 24
 android.ndk = 25b
 android.skip_update = True
 android.archs = arm64-v8a

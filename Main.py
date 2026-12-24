@@ -5,12 +5,16 @@ import os
 from pathlib import Path
 
 import numpy as np
-import pygame
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.core.window import Window
+from kivy.graphics import Color, Rectangle, Texture
+from kivy.graphics.texture import Texture as KivyTexture
+from kivy.uix.widget import Widget
 
-# ---------- мобильные настройки ----------
-FULLSCREEN = True
+# ---------- настройки ----------
 TARGET_FPS = 24
-MAX_WIDTH = 540             # внутренний рендер 540p — хватает для телефона
+MAX_WIDTH = 540
 HEART_WIDTH = 0.98
 CENTER_Y = 0.46
 
@@ -55,7 +59,6 @@ PHRASES = (
     ("Eu te amo", "latin"),
     ("Amo te", "latin"),
     ("Σ' αγαπώ", "latin"),
-    ("Я тебя люблю", "latin"),
     ("愛してる", "japanese"),
     ("사랑해요", "korean"),
     ("我爱你", "chinese"),
@@ -85,7 +88,6 @@ FONTS = {
     "devanagari": ("Nirmala.ttf", "nirmalaui,mangal,notosansdevanagari,kohinoordevanagari"),
     "thai": ("leelawui.ttf", "leelawadeeui,tahoma,notosansthai,thonburi"),
 }
-SHAPING = {"devanagari": "Deva", "thai": "Thai", "japanese": "Jpan", "korean": "Kore", "chinese": "Hans"}
 
 SPARKLE_SIZE = 84
 SPARKLE_BRIGHTNESS = 1.7
@@ -105,7 +107,6 @@ HUD_SIZE = 25
 HUD_MARGIN = 56
 HUD_COLOR = (190, 190, 190)
 HUD_DIM = (130, 130, 130)
-HUD_FONT = "consolas,jetbrainsmono,couriernew,dejavusansmono,menlo,monospace"
 
 TAU = math.tau
 MIN_FONT_PX = 6
@@ -121,14 +122,14 @@ def smoothstep(lo, hi, x):
     return x * x * (3.0 - 2.0 * x)
 
 
-def palette_color(light: float) -> tuple[int, int, int]:
+def palette_color(light: float):
     stops = [s for s, _ in PALETTE]
     colors = np.array([c for _, c in PALETTE], np.float32)
     rgb = [np.interp(light, stops, colors[:, k]) for k in range(3)]
     return tuple(int(round(v)) for v in rgb)
 
 
-def heart_outline(samples: int = 1800) -> np.ndarray:
+def heart_outline(samples: int = 1800):
     t = np.linspace(0, TAU, samples, endpoint=False)
     x = np.sin(t) ** 3
     y = (13 * np.cos(t) - 5 * np.cos(2 * t) - 2 * np.cos(3 * t) - np.cos(4 * t)) / 16
@@ -146,7 +147,7 @@ def heart_outline(samples: int = 1800) -> np.ndarray:
     return np.stack([x * scale, y], axis=1).astype(np.float32)
 
 
-def row_segments(outline: np.ndarray, y: float, margin: float) -> list[tuple[float, float]]:
+def row_segments(outline, y, margin):
     a, b = outline, np.roll(outline, -1, axis=0)
     cross = (a[:, 1] - y) * (b[:, 1] - y) < 0
     share = (y - a[cross, 1]) / (b[cross, 1] - a[cross, 1])
@@ -155,20 +156,19 @@ def row_segments(outline: np.ndarray, y: float, margin: float) -> list[tuple[flo
     return [(lo, hi) for lo, hi in pairs if hi > lo]
 
 
-def edge_distance(outline: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+def edge_distance(outline, x, y):
     points = np.stack([np.ravel(x), np.ravel(y)], axis=1).astype(np.float32)
-    # шаг 12 — достаточно для soft-границы, в 3 раза быстрее
     sub = outline[::12]
     return np.min(
         np.linalg.norm(points[:, None, :] - sub[None, :, :], axis=2), axis=1
     ).reshape(np.shape(x))
 
 
-def heart_depth(outline: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+def heart_depth(outline, x, y):
     return THICKNESS * np.sqrt(np.clip(edge_distance(outline, x, y) / 0.55, 0.0, 1.0))
 
 
-def surface_normal(outline: np.ndarray, x: np.ndarray, y: np.ndarray, side: float) -> np.ndarray:
+def surface_normal(outline, x, y, side):
     step = 0.02
     dx = (heart_depth(outline, x + step, y) - heart_depth(outline, x - step, y)) / (2 * step)
     dy = (heart_depth(outline, x, y + step) - heart_depth(outline, x, y - step)) / (2 * step)
@@ -178,18 +178,18 @@ def surface_normal(outline: np.ndarray, x: np.ndarray, y: np.ndarray, side: floa
 
 # ---------- Layout / Heart / Stars ----------
 class Layout:
-    def __init__(self, widths: np.ndarray, rng):
+    def __init__(self, widths, rng):
         self.widths = widths
         self.rng = rng
-        self.items: list[tuple[float, float, int, float]] = []
+        self.items = []
 
-    def pick(self, room: float, size: float, previous: int) -> int:
+    def pick(self, room, size, previous):
         fits = np.flatnonzero((self.widths * size <= room) & (np.arange(len(self.widths)) != previous))
         if len(fits) == 0:
             return -1
         return int(self.rng.choice(fits))
 
-    def fill(self, lo: float, hi: float, y: float, size: float, swell: float) -> None:
+    def fill(self, lo, hi, y, size, swell):
         room_size = size * swell
         gap = PHRASE_GAP * room_size
         chosen, used, previous = [], 0.0, -1
@@ -210,7 +210,7 @@ class Layout:
             x += w + spare
 
 
-def layout_rows(outline: np.ndarray, widths: np.ndarray, rng, size: float, offset: float):
+def layout_rows(outline, widths, rng, size, offset):
     layout = Layout(widths, rng)
     top, bottom = outline[:, 1].max(), outline[:, 1].min()
     y = top - size * LINE_SPACING * (0.75 + offset)
@@ -225,7 +225,7 @@ def layout_rows(outline: np.ndarray, widths: np.ndarray, rng, size: float, offse
 
 
 class Heart:
-    def __init__(self, unit_px: float, measure):
+    def __init__(self, unit_px, measure):
         rng = np.random.default_rng(SEED)
         self.outline = heart_outline()
         widths = np.array([measure(text, group) for text, group in PHRASES]) / 100.0
@@ -290,16 +290,16 @@ class Heart:
         )
 
 
-def glints(rng, count: int, sharpness: float) -> np.ndarray:
+def glints(rng, count, sharpness):
     return (np.sin(np.pi * rng.uniform(0, 1, count)) ** (2 * sharpness)).astype(np.float32)
 
 
-def mirrored(points: np.ndarray) -> np.ndarray:
+def mirrored(points):
     return np.concatenate([points, points * np.array([-1.0, 1.0, -1.0], np.float32)])
 
 
 class Stars:
-    def __init__(self, heart: Heart, rng):
+    def __init__(self, heart, rng):
         outline = heart.outline
         half = AMBIENT_STARS // 2
         pick = rng.integers(0, len(outline), half)
@@ -320,7 +320,7 @@ class Stars:
         self.light = np.concatenate([ambient_light, glitter_light]).astype(np.float32)
 
 
-def sparkle_shape(size: int) -> np.ndarray:
+def sparkle_shape(size):
     axis = np.linspace(-1.0, 1.0, size, dtype=np.float32)
     x, y = np.meshgrid(axis, axis, indexing="ij")
     ray = lambda along, across: np.clip(1.0 - np.abs(along), 0.0, 1.0) ** 2.2 * np.exp(
@@ -330,120 +330,56 @@ def sparkle_shape(size: int) -> np.ndarray:
     return np.clip(np.maximum(ray(x, y), ray(y, x)) + core, 0.0, 1.0).astype(np.float32)
 
 
-def find_font(group: str, size: int) -> pygame.font.Font:
-    file, names = FONTS[group]
-    candidates = [
-        Path(os.environ.get("WINDIR", "/system/fonts")) / file,
-        Path("/system/fonts") / file,
-        Path("/data/data/org.python/files/fonts") / file,
-    ]
-    path = next((p for p in candidates if p.is_file()), None)
-    matched = pygame.font.match_font(names) if path is None else None
-    font = pygame.font.Font(str(path) if path else matched, size)
-    if group in SHAPING:
-        try:
-            font.set_script(SHAPING[group])
-        except Exception:
-            pass
-    return font
+# ---------- Kivy-рендер ----------
+class HeartCanvas(Widget):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.yaw = math.radians(TURN)
+        self._last_yaw = None
+        self._texture = None
+        self._rect = None
+        self._build_heart()
+        self._init_canvas()
+        self._bind_size()
 
+    def _build_heart(self):
+        # измеряем текст через Kivy Label-логику (CoreLabel)
+        from kivy.core.text import Label as CoreLabel
 
-class Sprites:
-    def __init__(self):
-        self.fonts: dict[tuple[str, int], pygame.font.Font] = {}
-        self.white: dict[tuple, pygame.Surface] = {}
-        self.tinted: dict[tuple, pygame.Surface] = {}
-        self.colors = [palette_color(k / (COLOR_LEVELS - 1)) for k in range(COLOR_LEVELS)]
-        self.texts = list(PHRASES)
-        self.sparkles: dict[tuple[int, int], pygame.Surface] = {}
-        self._shape_cache: dict[int, np.ndarray] = {}
+        def measure(text, group):
+            lbl = CoreLabel(text=text, font_size=100)
+            lbl.refresh()
+            return lbl.texture.size[0]
 
-    def font(self, group: str, size: int) -> pygame.font.Font:
-        key = (group, size)
-        if key not in self.fonts:
-            self.fonts[key] = find_font(group, size)
-        return self.fonts[key]
-
-    def measure(self, text: str, group: str) -> float:
-        return self.font(group, 100).size(text)[0]
-
-    def sparkle(self, size: int, light: int) -> pygame.Surface:
-        key = (size, light)
-        sprite = self.sparkles.get(key)
-        if sprite is None:
-            shape = self._shape_cache.get(size)
-            if shape is None:
-                shape = sparkle_shape(size)
-                self._shape_cache[size] = shape
-            color = np.array(STAR_COLOR, np.float32) * light / (COLOR_LEVELS - 1)
-            pixels = shape[:, :, None] * color
-            sprite = pygame.surfarray.make_surface(np.round(pixels).astype(np.uint8))
-            self.sparkles[key] = sprite
-        return sprite
-
-    def get(self, text_id: int, size: int, squash: int, light: int) -> pygame.Surface:
-        key = (text_id, size, squash, light)
-        sprite = self.tinted.get(key)
-        if sprite is not None:
-            return sprite
-        base = self.white.get((text_id, size, squash))
-        if base is None:
-            plain = self.white.get((text_id, size, SQUASH_LEVELS))
-            if plain is None:
-                text, group = self.texts[text_id]
-                plain = self.font(group, size).render(text, True, (255, 255, 255))
-                self.white[(text_id, size, SQUASH_LEVELS)] = plain
-            if squash == SQUASH_LEVELS:
-                base = plain
-            else:
-                fold = MIN_SQUASH + (1.0 - MIN_SQUASH) * squash / SQUASH_LEVELS
-                base = pygame.transform.smoothscale(
-                    plain, (max(1, round(plain.get_width() * fold)), plain.get_height())
-                )
-                self.white[(text_id, size, squash)] = base
-        if len(self.tinted) > CACHE_LIMIT:
-            self.tinted.clear()
-        sprite = base.copy()
-        sprite.fill((*self.colors[light], 255), special_flags=pygame.BLEND_RGBA_MULT)
-        self.tinted[key] = sprite
-        return sprite
-
-
-# ---------- Painter с кэшем кадров ----------
-class Painter:
-    def __init__(self, width: int, height: int, heart: Heart, sprites: Sprites):
-        self.k = width / 1080
-        self.size = (width, height)
-        self.canvas = pygame.Surface(self.size, 0, 32)
-        self.hud_font = pygame.font.Font(
-            pygame.font.match_font(HUD_FONT), max(11, round(HUD_SIZE * self.k))
-        )
-        self.sprites = sprites
-        self.heart = heart
-        self.unit = HEART_WIDTH * width / 2
-        self.focal = self.unit * CAMERA_DISTANCE
-        self.center = (width / 2, CENTER_Y * height)
+        self.sprites_measure = measure
+        self.heart = Heart(HEART_WIDTH * MAX_WIDTH / 2, measure)
+        self.k = 1.0
+        self.focal = HEART_WIDTH * MAX_WIDTH / 2 * CAMERA_DISTANCE
+        self.center = (MAX_WIDTH / 2, CENTER_Y * 1920)
         key = np.array(KEY_LIGHT, np.float32)
         self.key = key / np.linalg.norm(key)
-        self.yaw = math.radians(TURN)
-        # кэш последнего отрисованного кадра
+        self.sprites = Sprites(self.heart)
+
+    def _init_canvas(self):
+        with self.canvas:
+            self._color = Color(0, 0, 0, 1)
+            self._rect = Rectangle(pos=self.pos, size=self.size)
+
+    def _bind_size(self):
+        self.bind(size=self._on_size)
+
+    def _on_size(self, *args):
+        w, h = self.size
+        if w < 1 or h < 1:
+            return
+        self.k = w / 1080
+        self.center = (w / 2, CENTER_Y * h)
+        self.focal = HEART_WIDTH * w / 2 * CAMERA_DISTANCE
+        self._rect.pos = self.pos
+        self._rect.size = self.size
         self._last_yaw = None
-        self._cached_frame: pygame.Surface | None = None
 
-    def draw(self) -> pygame.Surface:
-        # если угол не изменился — возвращаем кэш (0% CPU)
-        if self._last_yaw is not None and abs(self.yaw - self._last_yaw) < 1e-4:
-            return self._cached_frame
-        self.canvas.fill(BACKGROUND)
-        words = self._draw_words()
-        self._draw_sparkles()
-        self._glow()
-        self._draw_hud(words)
-        self._last_yaw = self.yaw
-        self._cached_frame = self.canvas.copy()
-        return self.canvas
-
-    def _project(self, points: np.ndarray):
+    def _project(self, points):
         c, s = math.cos(self.yaw), math.sin(self.yaw)
         x = points[:, 0] * c + points[:, 2] * s
         z = -points[:, 0] * s + points[:, 2] * c
@@ -452,7 +388,39 @@ class Painter:
         zoom = self.focal / depth
         return self.center[0] + x * zoom, self.center[1] - y * zoom, z, CAMERA_DISTANCE / depth
 
-    def _draw_words(self) -> int:
+    def update_frame(self):
+        if self._last_yaw is not None and abs(self.yaw - self._last_yaw) < 1e-4:
+            return
+        w, h = int(self.width), int(self.height)
+        if w < 1 or h < 1:
+            return
+        # ограничиваем внутреннее разрешение
+        scale = min(1.0, MAX_WIDTH / w)
+        iw, ih = max(1, int(w * scale)), max(1, int(h * scale))
+        self.k = iw / 1080
+        self.center = (iw / 2, CENTER_Y * ih)
+        self.focal = HEART_WIDTH * iw / 2 * CAMERA_DISTANCE
+
+        # рисуем в numpy-массив (BGRA/RGBA)
+        canvas = np.zeros((ih, iw, 3), dtype=np.uint8)
+
+        self._draw_words(canvas)
+        self._draw_sparkles(canvas)
+        self._glow(canvas)
+        self._draw_hud(canvas)
+
+        # отправляем в Kivy Texture
+        if self._texture is None or self._texture.size != (iw, ih):
+            self._texture = Texture.create(size=(iw, ih), colorfmt='rgb')
+        self._texture.blit_buffer(canvas.tobytes(), colorfmt='rgb', bufferfmt='ubyte')
+        self._texture.flip_vertical()
+        self._rect.texture = self._texture
+        self._rect.pos = self.pos
+        self._rect.size = self.size
+        self._last_yaw = self.yaw
+
+    # ---------- отрисовка ----------
+    def _draw_words(self, canvas):
         heart = self.heart
         sx, sy, z, zoom = self._project(heart.anchor)
         c, s = math.cos(self.yaw), math.sin(self.yaw)
@@ -478,15 +446,16 @@ class Painter:
         levels = np.round(value * (COLOR_LEVELS - 1)).astype(int)
         shown = np.flatnonzero(levels > 1)
         order = shown[np.argsort(z[shown])]
-        blits = []
         for i in order:
             sprite = self.sprites.get(heart.phrase[i], sizes[i], folds[i], levels[i])
-            w, h = sprite.get_size()
-            blits.append((sprite, (round(sx[i] - w / 2), round(sy[i] - h / 2))))
-        self.canvas.blits(blits, doreturn=False)
-        return len(order)
+            if sprite is None:
+                continue
+            sh, sw = sprite.shape[:2]
+            x0 = int(round(sx[i] - sw / 2))
+            y0 = int(round(sy[i] - sh / 2))
+            self._blit_add(canvas, sprite, x0, y0)
 
-    def _draw_sparkles(self) -> None:
+    def _draw_sparkles(self, canvas):
         stars = self.heart.stars
         light = stars.light
         sx, sy, z, zoom = self._project(stars.points)
@@ -497,112 +466,157 @@ class Painter:
         size = (
             np.round(SPARKLE_SIZE * self.k * zoom * grow / 2) * 2 + 1
         ).astype(int).clip(5, None)
-        blits = []
         for i in np.flatnonzero(levels > 1):
             sprite = self.sprites.sparkle(size[i], levels[i])
-            w, h = sprite.get_size()
-            blits.append((sprite, (round(sx[i] - w / 2), round(sy[i] - h / 2)), None, pygame.BLEND_RGB_ADD))
-        self.canvas.blits(blits, doreturn=False)
+            sh, sw = sprite.shape[:2]
+            x0 = int(round(sx[i] - sw / 2))
+            y0 = int(round(sy[i] - sh / 2))
+            self._blit_add(canvas, sprite, x0, y0)
 
-    def _glow(self) -> None:
-        w, h = self.size
+    def _blit_add(self, dst, src, x0, y0):
+        h, w = dst.shape[:2]
+        sh, sw = src.shape[:2]
+        x1, y1 = x0 + sw, y0 + sh
+        cx0, cy0 = max(0, x0), max(0, y0)
+        cx1, cy1 = min(w, x1), min(h, y1)
+        if cx1 <= cx0 or cy1 <= cy0:
+            return
+        s = src[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0]
+        d = dst[cy0:cy1, cx0:cx1]
+        d[:] = np.clip(d.astype(np.int16) + s.astype(np.int16), 0, 255).astype(np.uint8)
+
+    def _glow(self, canvas):
+        h, w = canvas.shape[:2]
+        # быстрый downsample через slicing
         for shrink, gain in ((4, GLOW), (12, GLOW * GLOW_WIDE)):
-            small = pygame.transform.smoothscale(
-                self.canvas, (max(1, w // shrink), max(1, h // shrink))
-            )
-            pixels = pygame.surfarray.array3d(small).astype(np.float32).max(axis=2, keepdims=True)
-            neon = pixels * (1.3 * gain / 255.0) * np.array(NEON_GLOW, np.float32)
-            pygame.surfarray.blit_array(small, np.clip(neon, 0, 255).astype(np.uint8))
-            halo = pygame.transform.smoothscale(small, self.size)
-            self.canvas.blit(halo, (0, 0), special_flags=pygame.BLEND_RGB_MAX)
+            sw, sh = max(1, w // shrink), max(1, h // shrink)
+            small = canvas[::shrink, ::shrink][:sh, :sw].astype(np.float32)
+            neon = small.max(axis=2, keepdims=True) * (1.3 * gain / 255.0) * np.array(NEON_GLOW, np.float32)
+            neon = np.clip(neon, 0, 255).astype(np.uint8)
+            # простой upsample nearest и add
+            up = np.repeat(np.repeat(neon, shrink, axis=0), shrink, axis=1)
+            uh, uw = min(h, up.shape[0]), min(w, up.shape[1])
+            dst = canvas[:uh, :uw].astype(np.int16)
+            canvas[:uh, :uw] = np.clip(dst + up[:uh, :uw].astype(np.int16), 0, 255).astype(np.uint8)
 
-    def _draw_hud(self, words: int) -> None:
-        font, margin = self.hud_font, round(HUD_MARGIN * self.k)
-        line = round(font.get_linesize() * 1.25)
+    def _draw_hud(self, canvas):
+        # HUD текстом через Kivy CoreLabel
+        from kivy.core.text import Label as CoreLabel
+        h, w = canvas.shape[:2]
+        margin = round(HUD_MARGIN * self.k)
         lines = (
             (USERNAME, HUD_COLOR),
             (f"rotation {TURN:06.2f}° glow {GLOW:4.0%}", HUD_DIM),
-            (f"languages {len(PHRASES)} words {words:,}", HUD_DIM),
+            (f"languages {len(PHRASES)} words {len(self.heart.phrase)}", HUD_DIM),
         )
-        top = self.size[1] - margin - line * len(lines)
-        for i, (s, color) in enumerate(lines):
-            self.canvas.blit(font.render(s, True, color), (margin, top + i * line))
+        line_h = 30
+        top = h - margin - line_h * len(lines)
+        for i, (text, color) in enumerate(lines):
+            lbl = CoreLabel(text=text, font_size=max(11, round(HUD_SIZE * self.k)), color=(*color, 255))
+            lbl.refresh()
+            tex = lbl.texture
+            if tex is None:
+                continue
+            tex_pixels = np.frombuffer(tex.pixels, dtype=np.uint8).reshape(tex.size[1], tex.size[0], 4)
+            # CoreLabel texture bottom-up; переворачиваем
+            tex_pixels = tex_pixels[::-1]
+            self._blit_alpha(canvas, tex_pixels, margin, top + i * line_h)
+
+    def _blit_alpha(self, dst, src, x0, y0):
+        h, w = dst.shape[:2]
+        sh, sw = src.shape[:2]
+        x1, y1 = x0 + sw, y0 + sh
+        cx0, cy0 = max(0, x0), max(0, y0)
+        cx1, cy1 = min(w, x1), min(h, y1)
+        if cx1 <= cx0 or cy1 <= cy0:
+            return
+        s = src[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0]
+        a = s[:, :, 3:4].astype(np.float32) / 255.0
+        rgb = s[:, :, :3].astype(np.float32)
+        d = dst[cy0:cy1, cx0:cx1].astype(np.float32)
+        dst[cy0:cy1, cx0:cx1] = np.clip(d * (1 - a) + rgb * a, 0, 255).astype(np.uint8)
+
+    # ---------- ввод ----------
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            touch.grab(self)
+            self._last_touch_x = touch.x
+            return True
+        return False
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is self:
+            dx = touch.x - self._last_touch_x
+            self._last_touch_x = touch.x
+            self.yaw += dx * 0.008
+            return True
+        return False
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is self:
+            touch.ungrab(self)
+            return True
+        return False
 
 
-# ---------- мобильная инициализация и цикл ----------
-def init_display() -> tuple[pygame.Surface, int, int]:
-    pygame.init()
-    if FULLSCREEN:
-        info = pygame.display.Info()
-        w, h = info.current_w, info.current_h
-        pygame.display.set_mode((w, h), pygame.FULLSCREEN)
-    else:
-        w, h = 1080, 1920
-        pygame.display.set_mode((w, h))
-    scale = min(1.0, MAX_WIDTH / w)
-    inner_w, inner_h = int(w * scale), int(h * scale)
-    return pygame.display.get_surface(), inner_w, inner_h
+# ---------- Спрайты (кэш numpy) ----------
+class Sprites:
+    def __init__(self, heart):
+        self.heart = heart
+        self.cache = {}
+        self.texts = list(PHRASES)
+        self.sparkle_cache = {}
+        self.shape_cache = {}
+
+    def sparkle(self, size, light):
+        key = (size, light)
+        sprite = self.sparkle_cache.get(key)
+        if sprite is None:
+            shape = self.shape_cache.get(size)
+            if shape is None:
+                shape = sparkle_shape(size)
+                self.shape_cache[size] = shape
+            color = np.array(STAR_COLOR, np.float32) * light / (COLOR_LEVELS - 1)
+            sprite = np.round(shape[:, :, None] * color).astype(np.uint8)
+            self.sparkle_cache[key] = sprite
+        return sprite
+
+    def get(self, text_id, size, squash, light):
+        key = (text_id, size, squash, light)
+        sprite = self.cache.get(key)
+        if sprite is not None:
+            return sprite
+        # рендер текста через Kivy CoreLabel
+        from kivy.core.text import Label as CoreLabel
+        text, group = self.texts[text_id]
+        lbl = CoreLabel(text=text, font_size=size)
+        lbl.refresh()
+        tex = lbl.texture
+        if tex is None:
+            return None
+        pixels = np.frombuffer(tex.pixels, dtype=np.uint8).reshape(tex.size[1], tex.size[0], 4)[::-1]
+        rgb = pixels[:, :, :3].astype(np.float32)
+        alpha = pixels[:, :, 3:4].astype(np.float32) / 255.0
+        color = np.array(palette_color(light / (COLOR_LEVELS - 1)), np.float32)
+        out = (rgb * color / 255.0 * alpha)
+        sprite = np.clip(out, 0, 255).astype(np.uint8)
+        if len(self.cache) > CACHE_LIMIT:
+            self.cache.clear()
+        self.cache[key] = sprite
+        return sprite
 
 
-def main() -> None:
-    screen, inner_w, inner_h = init_display()
+# ---------- Приложение ----------
+class HeartApp(App):
+    def build(self):
+        Window.clearcolor = (0, 0, 0, 1)
+        self.canvas_widget = HeartCanvas()
+        Clock.schedule_interval(self._tick, 1.0 / TARGET_FPS)
+        return self.canvas_widget
 
-    sprites = Sprites()
-    heart = Heart(HEART_WIDTH * inner_w / 2, sprites.measure)
-    painter = Painter(inner_w, inner_h, heart, sprites)
-
-    clock = pygame.time.Clock()
-    running = True
-    dragging = False
-    last_x = 0.0
-
-    frame = painter.draw()
-    if frame.get_size() != screen.get_size():
-        screen.blit(pygame.transform.smoothscale(frame, screen.get_size()), (0, 0))
-    else:
-        screen.blit(frame, (0, 0))
-    pygame.display.flip()
-
-    while running:
-        clock.tick(TARGET_FPS)
-        dirty = False
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                running = False
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                running = False
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                dragging = True
-                last_x = event.pos[0]
-            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-                dragging = False
-            elif event.type == pygame.MOUSEMOTION and dragging:
-                dx = event.pos[0] - last_x
-                last_x = event.pos[0]
-                painter.yaw += dx * 0.008
-                dirty = True
-            elif event.type == pygame.FINGERMOTION:
-                dx = (event.x - last_x) * screen.get_width()
-                last_x = event.x
-                painter.yaw += dx * 0.008
-                dirty = True
-            elif event.type == pygame.FINGERDOWN:
-                last_x = event.x
-            elif event.type == pygame.FINGERUP:
-                pass
-
-        if not dirty:
-            continue
-
-        frame = painter.draw()
-        if frame.get_size() != screen.get_size():
-            screen.blit(pygame.transform.smoothscale(frame, screen.get_size()), (0, 0))
-        else:
-            screen.blit(frame, (0, 0))
-        pygame.display.flip()
-
-    pygame.quit()
+    def _tick(self, dt):
+        self.canvas_widget.update_frame()
 
 
 if __name__ == "__main__":
-    main()
+    HeartApp().run()

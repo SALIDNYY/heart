@@ -5,7 +5,7 @@ package.domain = org.loveheart
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,ttf,ttc
 version = 0.1
-requirements = python3,kivy==2.3.0,pygame,numpy
+requirements = python3,kivy==2.3.0,numpy
 orientation = portrait
 fullscreen = 1
 android.skip_update = True
